@@ -177,6 +177,45 @@ func TestNoTLS(t *testing.T) {
 	}
 }
 
+func TestLearnAndPolicy(t *testing.T) {
+	file, pol := demoFiles(t)
+	code, out, stderr := call("learn", file)
+	if code != 0 || !strings.Contains(out, "client t13d1516h2_8daaf6152771_a66db7f775f8 browser, seen on 11 hosts") || strings.Contains(out, loaderJA4) ||
+		!strings.Contains(stderr, "left out "+loaderJA4+": TLS 1.2 library: fingerprint seen on one host only") || !strings.Contains(out, "network 192.0.2.0/24") {
+		t.Fatalf("%d\n%s\n%s", code, out, stderr)
+	}
+	learned := filepath.Join(t.TempDir(), "learned.policy")
+	if code, out, _ := call("learn", "-o", learned, file); code != 0 || !strings.Contains(out, "1 network and 4 known clients") {
+		t.Fatal(out)
+	}
+	// A learned policy reads back and flags the software it left out.
+	want := "learned.policy: 1 network, 4 known clients, 0 denied fingerprints; TLS 1.2 or newer, warns 30 days before a certificate expires."
+	if code, out, _ := call("policy", "-check", learned); code != 0 || !strings.Contains(out, want) {
+		t.Fatal(out)
+	}
+	if code, out, _ := call("audit", "-policy", learned, "-code", "unknown-client", file); code != 0 || !strings.Contains(out, loaderJA4) {
+		t.Fatal(out)
+	}
+	if code, out, _ := call("policy", "-example"); code != 0 || out != demo.Policy {
+		t.Fatal(out)
+	}
+	if code, out, _ := call("policy", "-check", pol); code != 0 || !strings.Contains(out, "demo.policy: 1 network, 4 known clients, 1 denied fingerprint;") {
+		t.Fatal(out)
+	}
+	bad := filepath.Join(t.TempDir(), "bad.policy")
+	_ = os.WriteFile(bad, []byte("network 192.0.2.0/24\nmin-version loud\n"), 0o600)
+	if code, _, stderr := call("policy", "-check", bad); code != 1 || !strings.Contains(stderr, "bad.policy:2") {
+		t.Fatal(stderr)
+	}
+	// Nothing to learn from a capture with nothing in it.
+	empty := filepath.Join(t.TempDir(), "empty.pcap")
+	data, _ := os.ReadFile(file)
+	_ = os.WriteFile(empty, data[:24], 0o600)
+	if code, _, stderr := call("learn", empty); code != 1 || !strings.Contains(stderr, "nothing to learn") {
+		t.Fatal(stderr)
+	}
+}
+
 func TestDemo(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "d.pcap")
 	code, stdout, _ := call("demo", "-o", out)
@@ -220,5 +259,8 @@ func TestCheckListenAndURL(t *testing.T) {
 	}
 	if got := panelURL("127.0.0.1:8767", "a b"); got != "http://127.0.0.1:8767/?token=a+b" {
 		t.Fatal(got)
+	}
+	if days(30*24*60*60*1e9) != "30 days" {
+		t.Fatal(days(1))
 	}
 }
