@@ -105,3 +105,21 @@ func TestServer(t *testing.T) {
 		t.Fatal(f)
 	}
 }
+
+func TestSuites(t *testing.T) {
+	for v, want := range map[uint16]string{
+		0x0001: "no encryption", 0x0003: "export grade, breakable in hours", 0x001b: "no authentication",
+		0xc011: "RC4, broken", 0x0009: "56-bit or weaker cipher", 0x000a: "3DES, open to Sweet32",
+		0x1301: "", 0xc02f: "", 0x00ff: "", 0x5600: "", 0x7777: "",
+	} {
+		if got := Weak(v); got != want {
+			t.Errorf("%04x: %q", v, got)
+		}
+	}
+	if SuiteName(0x1301) != "TLS_AES_128_GCM_SHA256" || SuiteName(0x7777) != "0x7777" || SuiteName(0xdada) != "GREASE" {
+		t.Fatal(SuiteName(0x7777))
+	}
+	if !Forward(0x1302) || !Forward(0xc02f) || !Forward(0x009e) || Forward(0x009c) || Forward(0x0034) {
+		t.Fatal("forward secrecy")
+	}
+}
