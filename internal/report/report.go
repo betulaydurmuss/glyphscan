@@ -371,6 +371,32 @@ func Servers(w io.Writer, ss []scan.Server, format string) error {
 	return rows(w, format, ss, serverHead, serverRows(ss))
 }
 
+// doc writes a detail page: a title, a table of settings, sections and
+// the findings.
+type doc struct {
+	b  strings.Builder
+	md bool
+}
+
+func (d *doc) title(kind, name string) {
+	if d.md {
+		fmt.Fprintf(&d.b, "# %s %s\n\n", kind, mdEscape(name))
+	} else {
+		fmt.Fprintf(&d.b, "%s %s\n\n", strings.ToLower(kind), name)
+	}
+}
+
+func (d *doc) head(s string) {
+	if d.md {
+		fmt.Fprintf(&d.b, "\n## %s\n\n", s)
+	} else {
+		fmt.Fprintf(&d.b, "\n%s\n", strings.ToUpper(s))
+	}
+}
+
+// table writes into a strings.Builder, which cannot fail.
+func (d *doc) table(head []string, rows [][]string) { _ = table(&d.b, d.md, head, rows) }
+
 func sortedKeys(m map[string]int) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {
@@ -378,6 +404,211 @@ func sortedKeys(m map[string]int) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func (d *doc) findings(fs []scan.Finding) {
+	d.head("Findings")
+	if len(fs) == 0 {
+		d.b.WriteString("None.\n")
+	}
+	for _, f := range fs {
+		if d.md {
+			fmt.Fprintf(&d.b, "- **%s** %s: %s\n", f.Level, mdEscape(f.Title), mdEscape(f.Detail))
+		} else {
+			fmt.Fprintf(&d.b, "%-4s  %s: %s\n", f.Level, f.Code, f.Detail)
+		}
+	}
+}
+
+func detail(w io.Writer, format string, v any, fill func(d *doc) error) error {
+	if err := checkFormat(format); err != nil {
+		return err
+	}
+	if format == JSON {
+		return writeJSON(w, v)
+	}
+	d := &doc{md: format == Markdown}
+	return flush(w, &d.b, fill(d))
+}
+
+func itemRows(items []scan.Item) [][]string {
+	out := make([][]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, []string{it.Code, it.Name, orDash(it.Note)})
+	}
+	return out
+}
+
+// hello writes the lists of a ClientHello.
+func (d *doc) hello(h scan.HelloView) {
+	for _, part := range []struct {
+		name  string
+		items []scan.Item
+	}{
+		{"Cipher suites", h.Ciphers}, {"Extensions", h.Extensions}, {"Supported versions", h.Versions},
+		{"Groups", h.Groups}, {"Key shares", h.KeyShares}, {"Signature algorithms", h.SigAlgs},
+	} {
+		if len(part.items) == 0 {
+			continue
+		}
+		d.head(part.name)
+		d.table([]string{"code", "name", "note"}, itemRows(part.items))
+	}
+}
+
+func (d *doc) chain(cs []scan.Cert) {
+	if len(cs) == 0 {
+		return
+	}
+	d.head("Certificates")
+	r := make([][]string, 0, len(cs))
+	for _, c := range cs {
+		self := "no"
+		if c.SelfSigned {
+			self = "yes"
+		}
+		r = append(r, []string{c.Subject, c.Issuer, orDash(list(c.Names, 3)), c.NotBefore.Format(time.DateOnly), c.NotAfter.Format(time.DateOnly), c.Key, self})
+	}
+	d.table([]string{"subject", "issuer", "names", "from", "until", "key", "self-signed"}, r)
+}
+
+func (d *doc) uses(title, what string, us []scan.Use) {
+	if len(us) == 0 {
+		return
+	}
+	d.head(title)
+	r := make([][]string, 0, len(us))
+	for _, u := range us {
+		r = append(r, []string{u.Key, orDash(u.Label), fmt.Sprint(u.Sessions), clockTime(u.First), clockTime(u.Last)})
+	}
+	d.table([]string{what, "with", "sessions", "first", "last"}, r)
+}
+
+// SessionDetail writes one session in full: both hellos, the
+// fingerprints, the certificates and the findings.
+func SessionDetail(w io.Writer, s scan.SessionDetail, format string) error {
+	return detail(w, format, s, func(d *doc) error {
+		d.title("Session", s.ID)
+		state := s.State
+		if s.Alert != "" {
+			state += " (" + s.Alert + ")"
+		}
+		settings := [][]string{
+			{"client", s.Client + " (" + s.Label + ")"},
+			{"server", s.Server},
+			{"server name", orDash(s.ServerName)},
+			{"state", state},
+			{"offered", s.Offered + ", ALPN " + orDash(strings.Join(s.Hello.ALPN, " "))},
+			{"agreed", orDash(strings.TrimSpace(s.Version + " " + s.Cipher + " " + s.ALPN))},
+			{"JA4", s.JA4},
+			{"JA4_r", s.JA4Raw},
+			{"JA3", s.JA3 + " (" + s.JA3Raw + ")"},
+			{"JA4S", orDash(s.JA4S)},
+			{"JA3S", orDash(strings.TrimSpace(s.JA3S + " " + paren(s.JA3SRaw)))},
+			{"time", clockTime(s.Start) + ", answered after " + secs(s.Setup) + ", lasted " + secs(s.Duration)},
+			{"bytes", size(s.Up) + " up, " + size(s.Down) + " down"},
+		}
+		d.table([]string{"setting", "value"}, settings)
+		d.hello(s.Hello)
+		if s.Reply != nil {
+			d.head("Server hello")
+			sh := [][]string{{"version", s.Reply.Version}, {"cipher", strings.TrimSpace(s.Reply.Cipher.Name + " " + paren(s.Reply.Cipher.Note))}}
+			var exts []string
+			for _, e := range s.Reply.Extensions {
+				exts = append(exts, e.Name)
+			}
+			sh = append(sh, []string{"extensions", orDash(strings.Join(exts, ", "))})
+			d.table([]string{"setting", "value"}, sh)
+		}
+		d.chain(s.Chain)
+		d.findings(s.Findings)
+		return nil
+	})
+}
+
+func paren(s string) string {
+	if s == "" {
+		return ""
+	}
+	return "(" + s + ")"
+}
+
+// FingerprintDetail writes one fingerprint in full: the hello behind it,
+// the hosts that sent it, where they went and the findings.
+func FingerprintDetail(w io.Writer, f scan.FingerprintDetail, format string) error {
+	return detail(w, format, f, func(d *doc) error {
+		d.title("Fingerprint", f.JA4)
+		pol := "not named"
+		switch f.Policy {
+		case "client":
+			pol = "a client of the policy"
+		case "denied":
+			pol = "denied by the policy"
+		}
+		settings := [][]string{
+			{"software", f.Label + " (" + f.Family + ")"},
+			{"policy", pol},
+			{"JA4_r", f.JA4Raw},
+			{"JA3", fmt.Sprintf("%d different: %s", len(f.JA3), list(f.JA3, 3))},
+			{"best version", f.Version},
+			{"ALPN", orDash(strings.Join(f.ALPN, " "))},
+			{"seen", fmt.Sprintf("%s from %s, %s to %s", plural(f.Sessions, "session"), plural(len(f.Clients), "host"), clockTime(f.First), clockTime(f.Last))},
+		}
+		d.table([]string{"setting", "value"}, settings)
+		d.uses("Hosts", "host", f.Hosts)
+		d.uses("Destinations", "name", f.Targets)
+		d.hello(f.Hello)
+		d.findings(f.Findings)
+		return nil
+	})
+}
+
+// ClientDetail writes one client in full: the software it ran, where it
+// went and the findings.
+func ClientDetail(w io.Writer, c scan.ClientDetail, format string) error {
+	return detail(w, format, c, func(d *doc) error {
+		d.title("Client", c.Addr)
+		where := "inside the network"
+		if !c.Local {
+			where = "outside the network"
+		}
+		settings := [][]string{
+			{"software", c.Label},
+			{"where", where},
+			{"sessions", fmt.Sprintf("%d, %d failed, to %s", c.Sessions, c.Failed, plural(c.Servers, "server"))},
+			{"seen", clockTime(c.First) + " to " + clockTime(c.Last)},
+		}
+		d.table([]string{"setting", "value"}, settings)
+		d.uses("Software", "JA4", c.Uses)
+		d.uses("Destinations", "name", c.Targets)
+		d.findings(c.Findings)
+		return nil
+	})
+}
+
+// ServerDetail writes one server in full: what it agreed to, its
+// certificates, the software that used it and the findings.
+func ServerDetail(w io.Writer, s scan.ServerDetail, format string) error {
+	return detail(w, format, s, func(d *doc) error {
+		d.title("Server", s.Addr)
+		where := "outside the network"
+		if s.Local {
+			where = "inside the network"
+		}
+		settings := [][]string{
+			{"names", orDash(strings.Join(s.Names, ", "))},
+			{"where", where},
+			{"versions", orDash(strings.Join(s.Versions, ", "))},
+			{"ciphers", orDash(strings.Join(s.Ciphers, ", "))},
+			{"JA4S", orDash(strings.Join(s.JA4S, ", "))},
+			{"sessions", fmt.Sprintf("%d from %s", s.Sessions, plural(s.Clients, "client"))},
+		}
+		d.table([]string{"setting", "value"}, settings)
+		d.chain(s.Chain)
+		d.uses("Software", "JA4", s.Uses)
+		d.findings(s.Findings)
+		return nil
+	})
 }
 
 // Checks writes the catalog of findings.
