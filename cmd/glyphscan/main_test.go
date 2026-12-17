@@ -117,6 +117,53 @@ func TestBadFiles(t *testing.T) {
 	}
 }
 
+func TestDetails(t *testing.T) {
+	file, pol := demoFiles(t)
+	code, out, _ := call("session", "-policy", pol, "-id", "s1", file)
+	if code != 0 || !strings.Contains(out, "session s1") || !strings.Contains(out, "CIPHER SUITES") || !strings.Contains(out, "CERTIFICATES") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	if code, _, stderr := call("session", "-id", "nope", file); code != 1 || !strings.Contains(stderr, "run sessions") {
+		t.Fatal(stderr)
+	}
+	code, out, _ = call("fingerprint", "-policy", pol, "-ja4", loaderJA4, "-format", "json", file)
+	if code != 0 || !json.Valid([]byte(out)) || !strings.Contains(out, `"policy": "denied"`) {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	if code, _, stderr := call("fingerprint", "-ja4", "t13d_nope", file); code != 1 || !strings.Contains(stderr, "run fingerprints") {
+		t.Fatal(stderr)
+	}
+	code, out, _ = call("client", "-policy", pol, "-addr", "::ffff:192.0.2.27", file)
+	if code != 0 || !strings.Contains(out, "client 192.0.2.27") || !strings.Contains(out, "beaconing") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	if code, _, stderr := call("client", "-addr", "192.0.2.250", file); code != 1 || !strings.Contains(stderr, "run clients") {
+		t.Fatal(stderr)
+	}
+	if code, _, stderr := call("client", "-addr", "x", file); code != 1 || !strings.Contains(stderr, "-addr") {
+		t.Fatal(stderr)
+	}
+	code, out, _ = call("server", "-addr", "[::ffff:192.0.2.40]:443", file)
+	if code != 0 || !strings.Contains(out, "server 192.0.2.40:443") || !strings.Contains(out, "expired-certificate") {
+		t.Fatalf("%d\n%s", code, out)
+	}
+	if code, _, stderr := call("server", "-addr", "192.0.2.40:8443", file); code != 1 || !strings.Contains(stderr, "run servers") {
+		t.Fatal(stderr)
+	}
+	if code, _, stderr := call("server", "-addr", "192.0.2.40", file); code != 1 || !strings.Contains(stderr, "-addr") {
+		t.Fatal(stderr)
+	}
+	if code, out, _ := call("clients", "-policy", pol, "-format", "markdown", file); code != 0 || !strings.Contains(out, "| 192.0.2.27 | loader from the March incident |") {
+		t.Fatal(out)
+	}
+	if code, out, _ := call("servers", file); code != 0 || !strings.Contains(out, "printer.example.org, until 2026-10-15, self-signed") {
+		t.Fatal(out)
+	}
+	if code, out, _ := call("sessions", "-format", "json", file); code != 0 || !strings.Contains(out, `"serverName": "bank.example.com"`) {
+		t.Fatal(out)
+	}
+}
+
 func TestNoTLS(t *testing.T) {
 	dir := t.TempDir()
 	eth := filepath.Join(dir, "eth.pcap")
