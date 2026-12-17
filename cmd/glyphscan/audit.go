@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/betulaydurmuss/glyphscan/internal/capture"
+	"github.com/betulaydurmuss/glyphscan/internal/demo"
 	"github.com/betulaydurmuss/glyphscan/internal/policy"
 	"github.com/betulaydurmuss/glyphscan/internal/report"
 	"github.com/betulaydurmuss/glyphscan/internal/scan"
@@ -27,6 +29,8 @@ func init() {
 	register(command{"client", "show one client: its software, destinations and findings", clientCmd})
 	register(command{"servers", "list the servers with what they agreed to and their certificates", serversCmd})
 	register(command{"server", "show one server: its certificates, clients and findings", serverCmd})
+	register(command{"learn", "write a policy from a capture of a healthy network", learnCmd})
+	register(command{"policy", "check a policy file or print an example", policyCmd})
 }
 
 // loadPolicy reads the policy file named, or returns nil for none.
@@ -253,6 +257,74 @@ var (
 		return report.ServerDetail(w, d, f)
 	})
 )
+
+func learnCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("learn", stderr, "capture.pcap[ng]...")
+	out := fs.String("o", "", "write the policy to this file instead of standard output")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := files(fs); err != nil {
+		return err
+	}
+	names, err := expand(fs.Args())
+	if err != nil {
+		return err
+	}
+	c, err := load(context.Background(), names, scan.Options{}, os.Stdin)
+	if err != nil {
+		return err
+	}
+	d := c.Learn()
+	for _, s := range d.Skipped {
+		fmt.Fprintf(stderr, "glyphscan: left out %s: %s\n", s.What, s.Why)
+	}
+	p := d.Policy
+	if len(p.Clients) == 0 && len(p.Networks) == 0 {
+		return errors.New("no TLS handshake from a client in this capture: nothing to learn")
+	}
+	comment := "Learned by glyphscan from " + c.Info().Name + ".\nEvery client listed was seen in the capture: check each label before you rely on it."
+	if *out == "" {
+		return policy.Format(stdout, p, comment)
+	}
+	var b strings.Builder
+	if err := policy.Format(&b, p, comment); err != nil {
+		return err
+	}
+	if err := os.WriteFile(*out, []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "wrote a policy with %s and %s to %s\n", count(len(p.Networks), "network"), count(len(p.Clients), "known client"), *out)
+	return err
+}
+
+func policyCmd(args []string, stdout, stderr io.Writer) error {
+	fs := newFlags("policy", stderr, "")
+	check := fs.String("check", "", "check a policy file and print it as glyphscan reads it")
+	example := fs.Bool("example", false, "print the policy of the demo capture as an example")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	switch {
+	case *check != "":
+		p, err := loadPolicy(*check)
+		if err != nil {
+			return err
+		}
+		l := p.Limits()
+		return policy.Format(stdout, p, fmt.Sprintf("%s: %s, %s, %s; TLS %s or newer, warns %s before a certificate expires.",
+			p.Source, count(len(p.Networks), "network"), count(len(p.Clients), "known client"), count(len(p.Denied), "denied fingerprint"),
+			policy.VersionText(l.MinVersion), days(l.ExpiryWarning)))
+	case *example:
+		_, err := io.WriteString(stdout, demo.Policy)
+		return err
+	}
+	fs.Usage()
+	return errUsage
+}
+
+// days writes a duration in whole days.
+func days(d time.Duration) string { return count(int(d.Hours()/24), "day") }
 
 // count writes n with its noun, plural when n is not one.
 func count(n int, noun string) string {
