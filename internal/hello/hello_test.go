@@ -126,3 +126,74 @@ func TestAlerts(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNotTLSAndMalformed(t *testing.T) {
+	for _, b := range [][]byte{[]byte("GET / HTTP/1.1\r\n"), {0x16, 0x02, 0x00}, {0x16, 0x03, 0x09}, []byte("SSH-2.0-x")} {
+		if _, err := Parse(b); !errors.Is(err, ErrNotTLS) {
+			t.Errorf("%q: %v", b, err)
+		}
+	}
+	if f, err := Parse(nil); err != nil || f.Records != 0 {
+		t.Fatal(f, err)
+	}
+	if f, err := Parse([]byte{0x16, 0x03}); err != nil || f.Records != 0 {
+		t.Fatal(f, err)
+	}
+
+	good := browser().Marshal()
+	bad := func(m []byte) []byte { return Records(TypeHandshake, VersionTLS12, m) }
+	cutExt := append([]byte(nil), good...)
+	cutExt[108]-- // the length of the extensions
+	noCiphers := (&ClientHello{Version: VersionTLS12}).Marshal()
+	trailing := append(append([]byte(nil), (&ClientHello{Version: VersionTLS12, Ciphers: []uint16{1}, Extensions: []uint16{}}).Marshal()...), 0)
+	trailing[3]++
+	oddVersions := (&ClientHello{Version: VersionTLS12, Ciphers: []uint16{1}, Extensions: []uint16{ExtSupportedVersions}, Versions: []uint16{VersionTLS13}}).Marshal()
+	oddVersions[len(oddVersions)-3] = 3
+	oddVersions[len(oddVersions)-1] = 0
+	for name, b := range map[string][]byte{
+		"record type":    {0x16, 0x03, 0x03, 0x00, 0x01, 0x01, 0x18, 0x03, 0x03, 0x00, 0x00},
+		"record size":    {0x17, 0x03, 0x03, 0xff, 0xff},
+		"huge message":   bad([]byte{1, 0x7f, 0xff, 0xff}),
+		"no ciphers":     bad(noCiphers),
+		"extensions":     bad(cutExt),
+		"trailing bytes": bad(trailing),
+		"short hello":    bad(message(MsgClientHello, []byte{3, 3, 0})),
+		"server hello":   bad(message(MsgServerHello, []byte{3, 3})),
+		"server ext":     bad(append((&ServerHello{Version: VersionTLS12}).Marshal(), 0, 9)),
+		"certificate":    bad(message(MsgCertificate, []byte{0, 0, 9, 0})),
+		"versions list":  bad(oddVersions),
+	} {
+		if name == "server ext" {
+			b = bad(message(MsgServerHello, append((&ServerHello{Version: VersionTLS12}).Marshal()[4:], 0, 9)))
+		}
+		if _, err := Parse(b); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// Each extension with contents that do not add up.
+	for _, ext := range []uint16{ExtServerName, ExtALPN, ExtKeyShare, ExtSupportedGroups} {
+		var w writer
+		w.u16(int(VersionTLS12))
+		w.b = append(w.b, make([]byte, 32)...)
+		w.u8(0)
+		w.vec(2, list16([]uint16{0x1301}))
+		w.vec(1, func(w *writer) { w.u8(0) })
+		w.vec(2, func(w *writer) {
+			w.u16(int(ext))
+			w.vec(2, func(w *writer) { w.u16(9); w.u8(0) })
+		})
+		if _, err := Parse(bad(message(MsgClientHello, w.b))); !errors.Is(err, ErrMalformed) {
+			t.Errorf("extension 0x%04x: %v", ext, err)
+		}
+	}
+	var sw writer
+	sw.u16(int(VersionTLS12))
+	sw.b = append(sw.b, make([]byte, 32)...)
+	sw.u8(0)
+	sw.u16(0x1301)
+	sw.u8(0)
+	sw.vec(2, func(w *writer) { w.u16(ExtSupportedVersions); w.vec(2, func(w *writer) { w.u8(3) }) })
+	if _, err := Parse(bad(message(MsgServerHello, sw.b))); !errors.Is(err, ErrMalformed) {
+		t.Error(err)
+	}
+}
