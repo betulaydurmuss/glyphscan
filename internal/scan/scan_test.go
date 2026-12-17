@@ -577,3 +577,17 @@ func TestMalformed(t *testing.T) {
 		t.Fatalf("%+v", sum)
 	}
 }
+
+func TestLimits(t *testing.T) {
+	l := newLab(t, Options{MaxConns: 2, MaxSessions: 1, MaxFindings: 1, MaxSeconds: 2})
+	l.conn("192.0.2.30", "203.0.113.10:443", up(tool()), tls12(hello.VersionTLS11, 0x000a), packet.FIN)
+	l.conn("192.0.2.31", "203.0.113.10:443", up(tool()), tls12(hello.VersionTLS12, 0xc02f), packet.FIN)
+	l.conn("192.0.2.32", "203.0.113.10:443", up(tool()), tls12(hello.VersionTLS12, 0xc02f), packet.FIN)
+	sum := l.s.Summary()
+	if sum.Sessions != 1 || sum.Dropped == 0 || len(l.s.Findings()) != 1 {
+		t.Fatalf("%+v", sum)
+	}
+	if a := l.s.Activity(); a.Step < 2 {
+		t.Fatalf("%+v", a)
+	}
+}
