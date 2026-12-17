@@ -422,6 +422,29 @@ func TestRareAndChurn(t *testing.T) {
 
 func itoa(i int) string { return strconv.Itoa(i) }
 
+func TestInterception(t *testing.T) {
+	l := newLab(t, Options{})
+	pub, proxy := newIssuer("Example Trust CA", 1), newIssuer("Inspection CA", 2)
+	name := []string{"bank.example.com"}
+	real := cert(t, "bank.example.com", name, t0.AddDate(0, -1, 0), t0.AddDate(1, 0, 0), &pub)
+	fake := cert(t, "bank.example.com", name, t0.AddDate(0, 0, -1), t0.AddDate(0, 3, 0), &proxy)
+	l.conn("192.0.2.21", "203.0.113.80:443", up(modern("bank.example.com")), tls12(hello.VersionTLS12, 0xc02f, real), packet.FIN)
+	l.conn("192.0.2.22", "203.0.113.80:443", up(modern("bank.example.com")), tls12(hello.VersionTLS12, 0xc02f, fake), packet.FIN)
+	l.conn("192.0.2.22", "203.0.113.80:443", up(modern("bank.example.com")), tls12(hello.VersionTLS12, 0xc02f, fake), packet.FIN)
+	fs := l.s.Findings()
+	f := find(t, fs, "interception")
+	if f.Subject != "bank.example.com" || f.Count != 2 || f.Detail != "answered with certificates from Example Trust CA, Inspection CA; 2 sessions from 192.0.2.22" ||
+		!slices.Equal(f.Hosts, []string{"192.0.2.22"}) {
+		t.Fatal(f)
+	}
+	if sd, _ := l.s.Server(ap("203.0.113.80:443")); len(sd.Findings) != 1 {
+		t.Fatalf("%+v", sd.Findings)
+	}
+	if d, _ := l.s.Session("s2"); len(d.Findings) != 1 {
+		t.Fatalf("%+v", d.Findings)
+	}
+}
+
 func TestHandshakeOutcomes(t *testing.T) {
 	l := newLab(t, Options{})
 	l.conn("192.0.2.21", "203.0.113.10:443", up(modern("a.example.org")), hello.AlertRecord(hello.VersionTLS12, hello.Alert{Level: 2, Description: 112}), packet.FIN)
