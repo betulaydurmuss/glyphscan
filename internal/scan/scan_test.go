@@ -591,3 +591,38 @@ func TestLimits(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 }
+
+func TestLearn(t *testing.T) {
+	l := newLab(t, Options{})
+	for i := 21; i <= 26; i++ {
+		l.conn("192.0.2."+itoa(i), "203.0.113.10:443", up(modern("intranet.example.org")), tls13(0x1301), packet.FIN)
+	}
+	l.conn("192.0.2.21", "203.0.113.11:8443", up(modern("app.example.org")), tls13(0x1301), packet.FIN)
+	l.conn("192.0.2.21", "203.0.113.12:9443", up(modern("odd.example.org")), tls13(0x1301), packet.FIN)
+	l.conn("192.0.2.22", "203.0.113.13:443", up(tool()), tls12(hello.VersionTLS12, 0xc02f), packet.FIN)
+	d := l.s.Learn()
+	p := d.Policy
+	if len(p.Networks) != 1 || p.Networks[0].String() != "192.0.2.0/24" || p.MinVersion != hello.VersionTLS12 || !slices.Equal(p.TLSPorts, []uint16{443, 8443}) {
+		t.Fatalf("%+v", p)
+	}
+	if len(p.Clients) != 1 || p.Clients[0].Label != "browser, seen on 6 hosts" {
+		t.Fatalf("%+v", p.Clients)
+	}
+	if len(d.Skipped) != 2 || !strings.Contains(d.Skipped[0].Why, "library: fingerprint seen on one host only") || d.Skipped[1].What != "port 9443" {
+		t.Fatalf("%+v", d.Skipped)
+	}
+	// Only TLS 1.3: the draft asks for it.
+	l2 := newLab(t, Options{})
+	l2.conn("192.0.2.21", "203.0.113.10:443", up(modern("x.example.org")), tls13(0x1301), packet.FIN)
+	if d := l2.s.Learn(); d.Policy.MinVersion != hello.VersionTLS13 {
+		t.Fatal(d.Policy.MinVersion)
+	}
+	// The draft loads.
+	var b strings.Builder
+	if err := policy.Format(&b, p, "draft"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.Load(strings.NewReader(b.String()), "draft"); err != nil {
+		t.Fatal(err, b.String())
+	}
+}
