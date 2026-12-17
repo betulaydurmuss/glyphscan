@@ -1119,6 +1119,21 @@ func (s *Scanner) derive() []Finding {
 			f("handshake-failed", fmt.Sprintf("%s of %s did not complete: %s", plural(len(failed), "handshake"), plural(len(g), "session"), list(reasons, 3)),
 				distinct(failed, ja4), len(failed), first, last)
 		}
+		// Beacons: one fingerprint to one destination at a steady beat.
+		torder, byTarget := group(g, func(x *session) string { return target(x) + "|" + x.fp.JA4 })
+		for _, t := range torder {
+			b := byTarget[t]
+			if len(b) < s.opts.BeaconMin {
+				continue
+			}
+			mean, dev := beat(b)
+			if mean < 5 || dev/mean >= s.opts.BeaconJitter {
+				continue
+			}
+			first, last := span(b)
+			f("beaconing", fmt.Sprintf("connected to %s %d times, every %.1fs give or take %.1fs", target(b[0]), len(b), mean, dev),
+				[]string{b[0].fp.JA4}, len(b), first, last)
+		}
 	}
 
 	// Unreadable streams.
@@ -1150,4 +1165,23 @@ func (s *Scanner) derive() []Finding {
 		out = []Finding{}
 	}
 	return out
+}
+
+// beat returns the mean and standard deviation of the intervals between
+// session starts, in seconds.
+func beat(xs []*session) (float64, float64) {
+	ts := make([]time.Time, len(xs))
+	for i, x := range xs {
+		ts[i] = x.start
+	}
+	slices.SortFunc(ts, time.Time.Compare)
+	var sum, sq float64
+	n := float64(len(ts) - 1)
+	for i := 1; i < len(ts); i++ {
+		d := ts[i].Sub(ts[i-1]).Seconds()
+		sum += d
+		sq += d * d
+	}
+	mean := sum / n
+	return mean, math.Sqrt(max(0, sq/n-mean*mean))
 }
