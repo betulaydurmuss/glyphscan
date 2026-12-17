@@ -27,6 +27,13 @@ type Client struct {
 	JA4Raw string `json:"ja4_raw"`
 }
 
+// Server is the fingerprints of one ServerHello.
+type Server struct {
+	JA3S    string `json:"ja3s"`
+	JA3SRaw string `json:"ja3s_raw"`
+	JA4S    string `json:"ja4s"`
+}
+
 // Of fingerprints a ClientHello.
 func Of(c *hello.ClientHello) Client {
 	raw := ja3Raw(c)
@@ -37,6 +44,12 @@ func Of(c *hello.ClientHello) Client {
 		JA4:    a + "_" + hash12(ciphers) + "_" + hash12(exts+sigs),
 		JA4Raw: a + "_" + ciphers + "_" + exts + sigs,
 	}
+}
+
+// OfServer fingerprints a ServerHello.
+func OfServer(s *hello.ServerHello) Server {
+	raw := ja3sRaw(s)
+	return Server{JA3S: md5hex(raw), JA3SRaw: raw, JA4S: ja4s(s)}
 }
 
 func md5hex(s string) string {
@@ -72,6 +85,10 @@ func ja3Raw(c *hello.ClientHello) string {
 		decimals(c.Groups),
 		decimals(c.PointFormats),
 	}, ",")
+}
+
+func ja3sRaw(s *hello.ServerHello) string {
+	return strings.Join([]string{strconv.Itoa(int(s.Version)), strconv.Itoa(int(s.Cipher)), decimals(s.Extensions)}, ",")
 }
 
 // Version gives the two characters JA4 writes for a protocol version.
@@ -154,4 +171,15 @@ func ja4Parts(c *hello.ClientHello) (a, ciphers, exts, sigs string) {
 		sigs = "_" + hexList(c.SigAlgs, false)
 	}
 	return a, ciphers, exts, sigs
+}
+
+func ja4s(s *hello.ServerHello) string {
+	n := 0
+	for _, x := range s.Extensions {
+		if !hello.IsGREASE(x) {
+			n++
+		}
+	}
+	a := "t" + Version(s.Negotiated()) + count(n) + alpn(s.ALPN)
+	return fmt.Sprintf("%s_%04x_%s", a, s.Cipher, hash12(hexList(s.Extensions, false)))
 }

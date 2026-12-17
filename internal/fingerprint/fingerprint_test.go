@@ -90,3 +90,18 @@ func TestJA4Parts(t *testing.T) {
 		t.Fatal(alpn("x\x00"), count(130))
 	}
 }
+
+func TestServer(t *testing.T) {
+	s13 := &hello.ServerHello{Version: hello.VersionTLS12, Cipher: 0x1301, Extensions: []uint16{0x0033, 0x002b}, Selected: hello.VersionTLS13}
+	f := OfServer(s13)
+	if f.JA4S != "t130200_1301_234ea6891581" || f.JA3SRaw != "771,4865,51-43" || len(f.JA3S) != 32 {
+		t.Fatal(f)
+	}
+	s12 := &hello.ServerHello{Version: hello.VersionTLS12, Cipher: 0xc030, Extensions: []uint16{0xff01, 0x000b, 0x0010}, ALPN: "http/1.1"}
+	if f := OfServer(s12); f.JA4S != "t1203h1_c030_"+hash12("ff01,000b,0010") {
+		t.Fatal(f.JA4S)
+	}
+	if f := OfServer(&hello.ServerHello{Version: hello.VersionTLS10, Cipher: 5}); f.JA4S != "t100000_0005_000000000000" || f.JA3SRaw != "769,5," {
+		t.Fatal(f)
+	}
+}
