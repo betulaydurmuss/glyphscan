@@ -138,3 +138,61 @@ func TestVerdict(t *testing.T) {
 		t.Fatal("worst")
 	}
 }
+
+func TestListings(t *testing.T) {
+	v := view(t)
+	for name, fn := range map[string]func(string) (string, error){
+		"sessions": func(f string) (string, error) {
+			var b bytes.Buffer
+			err := Sessions(&b, v.Sessions, f)
+			return b.String(), err
+		},
+		"fingerprints": func(f string) (string, error) {
+			var b bytes.Buffer
+			err := Fingerprints(&b, v.Fingerprints, f)
+			return b.String(), err
+		},
+		"clients": func(f string) (string, error) {
+			var b bytes.Buffer
+			err := Clients(&b, v.Clients, f)
+			return b.String(), err
+		},
+		"servers": func(f string) (string, error) {
+			var b bytes.Buffer
+			err := Servers(&b, v.Servers, f)
+			return b.String(), err
+		},
+		"checks": func(f string) (string, error) {
+			var b bytes.Buffer
+			err := Checks(&b, f)
+			return b.String(), err
+		},
+	} {
+		want := map[string][]string{
+			"sessions":     {"SESSION", "portal.example.org", "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", "refused by server ("},
+			"fingerprints": {"JA4", "loader from the March incident (denied)", "office browser (policy)", "SSL 3.0"},
+			"clients":      {"CLIENT", "192.0.2.27", "loader from the March incident"},
+			"servers":      {"SERVER", "192.0.2.40:443 (inside)", "printer.example.org, until 2026-10-15, self-signed", "203.0.113.77:4444"},
+			"checks":       {"LEVEL", "denied-fingerprint", "policy"},
+		}[name]
+		out, err := fn(Table)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contains(t, out, want...)
+		if out, err := fn(Markdown); err != nil || !strings.HasPrefix(out, "| ") && !strings.HasPrefix(out, "## ") {
+			t.Errorf("%s markdown: %v\n%s", name, err, out)
+		}
+		out, err = fn(JSON)
+		if err != nil || !json.Valid([]byte(out)) {
+			t.Errorf("%s json: %v", name, err)
+		}
+		if _, err := fn("xml"); err == nil {
+			t.Errorf("%s: bad format accepted", name)
+		}
+	}
+	var b bytes.Buffer
+	if err := Checks(&b, Markdown); err != nil || !strings.Contains(b.String(), "## denied-fingerprint (bad, needs a policy)") {
+		t.Fatal(err, b.String())
+	}
+}
