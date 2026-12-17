@@ -563,3 +563,17 @@ func TestReassembly(t *testing.T) {
 		t.Fatal("not done")
 	}
 }
+
+func TestMalformed(t *testing.T) {
+	l := newLab(t, Options{})
+	bad := hello.Records(hello.TypeHandshake, hello.VersionTLS12, []byte{1, 0, 0, 3, 3, 3, 0})
+	l.conn("192.0.2.70", "203.0.113.10:443", bad, nil, packet.RST)
+	l.conn("192.0.2.70", "203.0.113.10:443", bad, nil, packet.RST)
+	f := find(t, l.s.Findings(), "malformed")
+	if f.Subject != "192.0.2.70" || f.Count != 2 || f.Detail != "sent 2 TLS streams that could not be read" {
+		t.Fatal(f)
+	}
+	if sum := l.s.Summary(); sum.Malformed != 2 || sum.Sessions != 0 {
+		t.Fatalf("%+v", sum)
+	}
+}
