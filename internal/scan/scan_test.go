@@ -246,6 +246,65 @@ func TestEmpty(t *testing.T) {
 	}
 }
 
+func TestServerFindings(t *testing.T) {
+	l := newLab(t, Options{})
+	ca := newIssuer("Example Trust CA", 9)
+	expired := cert(t, "files.example.net", []string{"files.example.net"}, t0.AddDate(-2, 0, 0), t0.AddDate(0, 0, -40), &ca)
+	self := cert(t, "printer", []string{"printer.local"}, t0.AddDate(-1, 0, 0), t0.AddDate(4, 0, 0), nil)
+	soon := cert(t, "mail.example.net", []string{"mail.example.net"}, t0.AddDate(0, -11, 0), t0.AddDate(0, 0, 9), &ca)
+	early := cert(t, "new.example.net", []string{"new.example.net"}, t0.AddDate(0, 0, 3), t0.AddDate(1, 0, 0), &ca)
+	l.conn("192.0.2.21", "198.51.100.7:443", up(modern("files.example.net")), tls12(hello.VersionTLS10, 0x000a, expired), packet.FIN)
+	l.conn("192.0.2.21", "198.51.100.8:443", up(modern("intranet.example.org")), tls12(hello.VersionTLS12, 0x009c, self), packet.FIN)
+	l.conn("192.0.2.22", "198.51.100.9:993", up(modern("mail.example.net")), tls12(hello.VersionTLS12, 0xc02f, soon), packet.FIN)
+	l.conn("192.0.2.22", "198.51.100.10:4443", up(modern("new.example.net")), tls12(hello.VersionTLS12, 0xc02f, early), packet.FIN)
+	fs := l.s.Findings()
+	got := codes(fs)
+	for code, want := range map[string]string{
+		"weak-cipher-chosen":  "198.51.100.7:443",
+		"old-version-chosen":  "198.51.100.7:443",
+		"expired-certificate": "198.51.100.7:443",
+		"no-forward-secrecy":  "198.51.100.8:443",
+		"self-signed":         "198.51.100.8:443",
+		"cert-name-mismatch":  "198.51.100.8:443",
+		"expiring-soon":       "198.51.100.9:993",
+		"odd-port":            "198.51.100.10:4443",
+	} {
+		if !slices.Contains(got[code], want) {
+			t.Errorf("%s: %v", code, got[code])
+		}
+	}
+	if !slices.Contains(got["expired-certificate"], "198.51.100.10:4443") {
+		t.Error("a certificate not yet valid is outside its validity")
+	}
+	if f := find(t, fs, "weak-cipher-chosen"); f.Detail != "chose TLS_RSA_WITH_3DES_EDE_CBC_SHA (3DES, open to Sweet32) in 1 session" || f.Label != "files.example.net 198.51.100.7:443" {
+		t.Fatal(f.Detail, f.Label)
+	}
+	if f := find(t, fs, "expired-certificate"); !strings.Contains(f.Detail, "files.example.net that expired 40 days before") {
+		t.Fatal(f.Detail)
+	}
+	if f := find(t, fs, "cert-name-mismatch"); f.Detail != "was asked for intranet.example.org and answered with a certificate for printer, printer.local" {
+		t.Fatal(f.Detail)
+	}
+	if f := find(t, fs, "expiring-soon"); f.Detail != "certificate expires in 9 days, on 2026-12-03" {
+		t.Fatal(f.Detail)
+	}
+	if fs[0].Level != Bad || fs[len(fs)-1].Level != Warn {
+		t.Fatal(fs[0].Level)
+	}
+	// The server's certificate and chain are shown.
+	sd, ok := l.s.Server(ap("198.51.100.8:443"))
+	if !ok || sd.Certificate == nil || !sd.Certificate.SelfSigned || sd.Certificate.Key != "Ed25519" || len(sd.Chain) != 1 || sd.Worst != Warn {
+		t.Fatalf("%+v", sd)
+	}
+	d, _ := l.s.Session("s1")
+	if d.Reply.Cipher.Note != "3DES, open to Sweet32" || len(d.Chain) != 1 || d.Chain[0].Issuer != "Example Trust CA" || d.Worst != Bad || len(d.Findings) != 3 {
+		t.Fatalf("%+v", d)
+	}
+	if !strings.Contains(l.s.Learn().Skipped[0].Why, "a server agreed to TLS 1.0") {
+		t.Fatal(l.s.Learn().Skipped)
+	}
+}
+
 func itoa(i int) string { return strconv.Itoa(i) }
 
 func TestHandshakeOutcomes(t *testing.T) {
