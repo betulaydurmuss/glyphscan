@@ -16,10 +16,12 @@
 package demo
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"fmt"
+	"io"
 	"math/big"
 	"math/rand/v2"
 	"net/netip"
@@ -30,6 +32,7 @@ import (
 	"github.com/betulaydurmuss/glyphscan/internal/fingerprint"
 	"github.com/betulaydurmuss/glyphscan/internal/hello"
 	"github.com/betulaydurmuss/glyphscan/internal/packet"
+	"github.com/betulaydurmuss/glyphscan/internal/pcap"
 )
 
 // Start is when the demo capture begins.
@@ -518,5 +521,46 @@ func (g *gen) plainHTTP() {
 		g.send(at+0.02, packet.Segment{Src: web, Dst: cl, Seq: 1, Ack: 2, Flags: packet.SYN | packet.ACK})
 		g.send(at+0.021, packet.Segment{Src: cl, Dst: web, Seq: 2, Ack: 2, Flags: packet.PSH | packet.ACK, Payload: []byte("GET /status HTTP/1.1\r\nHost: status.example.net\r\n\r\n")})
 		g.send(at+0.04, packet.Segment{Src: web, Dst: cl, Seq: 2, Ack: 51, Flags: packet.PSH | packet.ACK, Payload: []byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")})
+	}
+}
+
+// WritePcap writes the demo capture as a classic pcap file and returns the
+// number of frames written.
+func WritePcap(w io.Writer) (int, error) {
+	pw, err := pcap.NewWriter(w, pcap.LinkEthernet)
+	if err != nil {
+		return 0, err
+	}
+	frames := Frames()
+	for _, f := range frames {
+		if err := pw.Write(Start.Add(f.At), f.Data); err != nil {
+			return 0, err
+		}
+	}
+	return len(frames), nil
+}
+
+// Replay hands the demo frames to fn in step with a host running speed
+// times faster than real time, returning after the last frame or when ctx
+// is done. It is the live source for the panel's demo mode.
+func Replay(ctx context.Context, speed float64, fn func(pcap.Packet)) {
+	if speed <= 0 {
+		speed = 1
+	}
+	begin := time.Now()
+	for _, f := range Frames() {
+		due := begin.Add(time.Duration(float64(f.At) / speed))
+		if wait := time.Until(due); wait > 0 {
+			t := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+		} else if ctx.Err() != nil {
+			return
+		}
+		fn(pcap.Packet{Time: Start.Add(f.At), Data: f.Data, OrigLen: len(f.Data), Link: pcap.LinkEthernet})
 	}
 }
