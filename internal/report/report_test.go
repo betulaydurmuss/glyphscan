@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/betulaydurmuss/glyphscan/internal/capture"
 	"github.com/betulaydurmuss/glyphscan/internal/demo"
@@ -271,5 +272,29 @@ func TestDetailPages(t *testing.T) {
 	}
 	if SessionDetail(&b, s, "xml") == nil || FingerprintDetail(&b, f, "xml") == nil || ClientDetail(&b, c, "xml") == nil || ServerDetail(&b, srv, "xml") == nil {
 		t.Fatal("bad format accepted")
+	}
+}
+
+func TestHelpers(t *testing.T) {
+	if mdEscape("a|b*c_d`e<f\ng\\") != `a\|b\*c\_d\`+"`"+`e&lt;f g\\` {
+		t.Fatal(mdEscape("a|b*c_d`e<f\ng\\"))
+	}
+	if plural(1, "reply") != "1 reply" || plural(2, "reply") != "2 replies" || plural(3, "host") != "3 hosts" {
+		t.Fatal("plural")
+	}
+	if clockTime(time.Time{}) != "-" || Dur(1500*time.Microsecond) != "2ms" || Dur(1234*time.Millisecond) != "1.2s" || Dur(90*time.Second) != "1m30s" {
+		t.Fatal(Dur(1500 * time.Microsecond))
+	}
+	if list([]string{"a", "b", "c"}, 2) != "a, b +1" || orDash("") != "-" || secs(0) != "-" || paren("") != "" || paren("x") != "(x)" {
+		t.Fatal("list")
+	}
+	if size(12) != "12 B" || size(2048) != "2.0 KB" || size(3<<20) != "3.0 MB" || certLine(nil) != "-" {
+		t.Fatal("size")
+	}
+	if subject(scan.Finding{Kind: scan.KindNet, Subject: "network", Label: "office"}) != "office" || subject(scan.Finding{Subject: "x"}) != "x" {
+		t.Fatal("subject")
+	}
+	if Audit(failWriter{}, view(t), "", Options{Format: Table}) == nil {
+		t.Fatal("write error lost")
 	}
 }
