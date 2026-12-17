@@ -422,6 +422,32 @@ func TestRareAndChurn(t *testing.T) {
 
 func itoa(i int) string { return strconv.Itoa(i) }
 
+func TestBeaconing(t *testing.T) {
+	l := newLab(t, Options{})
+	at := l.at
+	for i := range 8 {
+		l.at = at.Add(time.Duration(i)*time.Minute + time.Duration(i%3)*200*time.Millisecond)
+		l.conn("192.0.2.50", "198.51.100.66:443", up(tool()), tls12(hello.VersionTLS12, 0xc02f), packet.FIN)
+	}
+	// Irregular connections are not a beat.
+	for i := range 8 {
+		l.at = at.Add(time.Duration(i*i*7) * time.Second)
+		l.conn("192.0.2.51", "198.51.100.67:443", up(tool()), tls12(hello.VersionTLS12, 0xc02f), packet.FIN)
+	}
+	fs := l.s.Findings()
+	got := codes(fs)
+	if !slices.Equal(got["beaconing"], []string{"192.0.2.50"}) {
+		t.Fatal(got)
+	}
+	if f := find(t, fs, "beaconing"); !strings.HasPrefix(f.Detail, "connected to 198.51.100.66:443 8 times, every 60.0s give or take 0.") {
+		t.Fatal(f.Detail)
+	}
+	cd, _ := l.s.Client(netip.MustParseAddr("192.0.2.50"))
+	if len(cd.Beats) != 8 || cd.Targets[0].Sessions != 8 {
+		t.Fatalf("%+v", cd)
+	}
+}
+
 func TestInterception(t *testing.T) {
 	l := newLab(t, Options{})
 	pub, proxy := newIssuer("Example Trust CA", 1), newIssuer("Inspection CA", 2)
