@@ -15,6 +15,7 @@ import (
 	"github.com/betulaydurmuss/glyphscan/internal/hello"
 	"github.com/betulaydurmuss/glyphscan/internal/packet"
 	"github.com/betulaydurmuss/glyphscan/internal/pcap"
+	"github.com/betulaydurmuss/glyphscan/internal/policy"
 )
 
 var t0 = time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)
@@ -334,6 +335,58 @@ func TestClientFindings(t *testing.T) {
 	fps := l.s.Fingerprints()
 	if fps[0].Family != "legacy client" || len(fps[0].Weak) != 2 || fps[0].Worst != Warn {
 		t.Fatalf("%+v", fps[0])
+	}
+}
+
+func TestPolicyFindings(t *testing.T) {
+	known := modern("intranet.example.org")
+	l := newLab(t, Options{})
+	l.conn("192.0.2.21", "203.0.113.10:443", up(known), tls13(0x1301), packet.FIN)
+	l.conn("192.0.2.22", "203.0.113.10:443", up(tool()), tls12(hello.VersionTLS12, 0xc02f), packet.FIN)
+	fps := l.s.Fingerprints()
+	var browserJA4, toolJA4 string
+	for _, f := range fps {
+		if f.Family == "browser" {
+			browserJA4 = f.JA4
+		} else {
+			toolJA4 = f.JA4
+		}
+	}
+	pol, err := policy.Load(strings.NewReader("network 192.0.2.0/24\nclient "+browserJA4+" office browser\ndeny "+toolJA4+" loader\nmin-version 1.3\ntls-ports 8443\n"), "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l2 := newLab(t, Options{Policy: pol})
+	l2.conn("192.0.2.21", "203.0.113.10:443", up(known), tls13(0x1301), packet.FIN)
+	l2.conn("192.0.2.22", "203.0.113.10:443", up(tool()), tls12(hello.VersionTLS12, 0xc02f), packet.FIN)
+	other := modern("intranet.example.org")
+	other.ALPN = []string{"http/1.1"}
+	l2.conn("192.0.2.23", "203.0.113.11:8443", up(other), tls13(0x1301), packet.FIN)
+	fs := l2.s.Findings()
+	got := codes(fs)
+	if !slices.Equal(got["denied-fingerprint"], []string{toolJA4}) || len(got["unknown-client"]) != 1 || got["unknown-client"][0] == browserJA4 {
+		t.Fatal(got)
+	}
+	if !slices.Equal(got["odd-port"], []string{"203.0.113.10:443"}) || !slices.Equal(got["old-version-chosen"], []string{"203.0.113.10:443"}) {
+		t.Fatal(got)
+	}
+	if f := find(t, fs, "denied-fingerprint"); f.Label != "loader" || f.Detail != `denied as "loader"; sent by 192.0.2.22 in 1 session` {
+		t.Fatal(f)
+	}
+	for _, fp := range l2.s.Fingerprints() {
+		switch fp.JA4 {
+		case browserJA4:
+			if fp.Policy != "client" || fp.Label != "office browser" {
+				t.Fatalf("%+v", fp)
+			}
+		case toolJA4:
+			if fp.Policy != "denied" || fp.Worst != Bad {
+				t.Fatalf("%+v", fp)
+			}
+		}
+	}
+	if s := l2.s.Sessions(); s[0].Label != "office browser" || s[1].Label != "loader" || s[1].Worst != Bad {
+		t.Fatalf("%+v", s)
 	}
 }
 
