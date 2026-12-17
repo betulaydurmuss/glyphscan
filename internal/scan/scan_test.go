@@ -248,6 +248,45 @@ func TestEmpty(t *testing.T) {
 
 func itoa(i int) string { return strconv.Itoa(i) }
 
+func TestHandshakeOutcomes(t *testing.T) {
+	l := newLab(t, Options{})
+	l.conn("192.0.2.21", "203.0.113.10:443", up(modern("a.example.org")), hello.AlertRecord(hello.VersionTLS12, hello.Alert{Level: 2, Description: 112}), packet.FIN)
+	l.conn("192.0.2.21", "203.0.113.10:443", up(modern("b.example.org")), nil, packet.RST)
+	l.conn("192.0.2.21", "203.0.113.10:443", up(modern("c.example.org")), nil, 0)
+	// The client refuses the server's answer.
+	c := l.conn("192.0.2.21", "203.0.113.11:443", up(modern("d.example.org")), tls12(hello.VersionTLS12, 0xc02f), 0)
+	l.send(c, ap("203.0.113.11:443"), 1001+uint32(len(up(modern("d.example.org")))), 0, packet.PSH|packet.ACK, hello.AlertRecord(hello.VersionTLS12, hello.Alert{Level: 2, Description: 48}))
+	// A HelloRetryRequest, then the real answer.
+	hrr := &hello.ServerHello{Version: hello.VersionTLS12, Cipher: 0x1301, Extensions: []uint16{hello.ExtSupportedVersions}, Selected: hello.VersionTLS13, Retry: true}
+	l.conn("192.0.2.21", "203.0.113.12:443", up(modern("e.example.org")), append(hello.Records(hello.TypeHandshake, hello.VersionTLS12, hrr.Marshal()), tls13(0x1302)...), packet.FIN)
+	states := map[string]string{}
+	for _, s := range l.s.Sessions() {
+		states[s.ServerName] = s.State + "|" + s.Alert
+	}
+	want := map[string]string{
+		"a.example.org": "refused by server|server: unrecognized_name",
+		"b.example.org": "reset|",
+		"c.example.org": "no answer|",
+		"d.example.org": "refused by client|client: unknown_ca",
+		"e.example.org": "established|",
+	}
+	for k, v := range want {
+		if states[k] != v {
+			t.Errorf("%s: %q", k, states[k])
+		}
+	}
+	f := find(t, l.s.Findings(), "handshake-failed")
+	if f.Count != 4 || f.Detail != "4 handshakes of 5 sessions did not complete: refused by server (unrecognized_name), reset, no answer and 1 more" {
+		t.Fatal(f.Detail)
+	}
+	if sum := l.s.Summary(); sum.Failed != 4 || sum.Established != 1 {
+		t.Fatalf("%+v", sum)
+	}
+	if a := l.s.Activity(); a.Failed[0]+a.Failed[1]+a.Failed[2]+a.Failed[3] != 4 {
+		t.Fatalf("%+v", a)
+	}
+}
+
 func TestReassembly(t *testing.T) {
 	l := newLab(t, Options{})
 	c, srv := ap("192.0.2.21:50001"), ap("203.0.113.10:443")
