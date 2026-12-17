@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"errors"
 	"net/netip"
 	"reflect"
 	"strings"
@@ -79,5 +80,40 @@ func TestLimitsDefault(t *testing.T) {
 	}
 	if d, err := days("36h"); err != nil || d != 36*time.Hour {
 		t.Fatal(d, err)
+	}
+}
+
+type failReader struct{}
+
+func (failReader) Read([]byte) (int, error) { return 0, errors.New("disk on fire") }
+
+func TestLoadErrors(t *testing.T) {
+	for in, want := range map[string]string{
+		"bogus 1":                           `x:1: unknown statement "bogus"`,
+		"network":                           "x:1: network needs at least one prefix",
+		"network 192.0.2.1/24":              "has host bits set; did you mean 192.0.2.0/24?",
+		"network banana":                    `"banana" is not a prefix`,
+		"network 192.0.2.0/24 192.0.2.0/24": "listed twice",
+		"client " + browser:                 "client needs a fingerprint and a name",
+		"deny abc x":                        `"abc" is neither a JA4`,
+		"client t14d1516h2_8daaf6152771_e5627efa2ab1 x":    "neither a JA4",
+		"client " + browser + " a\ndeny " + browser + " b": "x:2: fingerprint " + browser + " is listed twice",
+		"min-version 1.4":                       "min-version takes 1.0, 1.1, 1.2 or 1.3",
+		"min-version":                           "min-version takes one value",
+		"tls-ports":                             "tls-ports needs at least one port",
+		"tls-ports 70000":                       `"70000" is not a port`,
+		"tls-ports 0":                           `"0" is not a port`,
+		"expiry-warning 0d":                     "expiry-warning takes a number of days",
+		"expiry-warning soon":                   "expiry-warning takes a number of days",
+		"expiry-warning -1h":                    "expiry-warning takes a number of days",
+		"\n\n" + strings.Repeat("x", maxLine+1): "x:3: line longer than",
+	} {
+		_, err := Load(strings.NewReader(in), "x")
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%.40q: %v, want %q", in, err, want)
+		}
+	}
+	if _, err := Load(failReader{}, "x"); err == nil || !strings.Contains(err.Error(), "disk on fire") {
+		t.Fatal(err)
 	}
 }
