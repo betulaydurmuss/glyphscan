@@ -247,3 +247,57 @@ func TestEmpty(t *testing.T) {
 }
 
 func itoa(i int) string { return strconv.Itoa(i) }
+
+func TestReassembly(t *testing.T) {
+	l := newLab(t, Options{})
+	c, srv := ap("192.0.2.21:50001"), ap("203.0.113.10:443")
+	b := up(modern("split.example.org"))
+	parts := chunks(b, 100)
+	// Out of order, with a retransmission and an overlapping segment, and
+	// no handshake seen: the client is the side that sends a ClientHello.
+	seq := func(i int) uint32 { return 5000 + uint32(i*100) } //nolint:gosec // small
+	l.send(c, srv, seq(0), 0, packet.ACK, parts[0])
+	for i := len(parts) - 1; i >= 2; i-- {
+		l.send(c, srv, seq(i), 0, packet.ACK, parts[i])
+	}
+	l.send(c, srv, seq(0), 0, packet.ACK, parts[0])
+	l.send(c, srv, seq(0)+50, 0, packet.ACK, append(append([]byte{}, parts[0][50:]...), parts[1]...))
+	l.send(srv, c, 9000, 0, packet.ACK, tls13(0x1301))
+	ss := l.s.Sessions()
+	if len(ss) != 1 || ss[0].ServerName != "split.example.org" || ss[0].Client != c.String() || ss[0].State != "established" {
+		t.Fatalf("%+v", ss)
+	}
+	// The same four-tuple used again for a new connection.
+	l.send(c, srv, 100, 0, packet.SYN, nil)
+	l.send(c, srv, 101, 0, packet.ACK, up(modern("again.example.org")))
+	if ss = l.s.Sessions(); len(ss) != 2 || ss[1].ServerName != "again.example.org" {
+		t.Fatalf("%+v", ss)
+	}
+	// Plain HTTP is not TLS, and is forgotten.
+	l.conn("192.0.2.21", "203.0.113.10:80", []byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n"), []byte("HTTP/1.1 200 OK\r\n\r\n"), packet.FIN)
+	if sum := l.s.Summary(); sum.Sessions != 2 || sum.Names != 2 || sum.TLSFrames != 7 {
+		t.Fatalf("%+v", sum)
+	}
+	// A segment far ahead is not kept, nor more than a few out of order.
+	d := &dir{}
+	d.add(1, []byte{0x16})
+	if d.add(1+hello.MaxFlight+10, []byte{1}) || len(d.pending) != 0 {
+		t.Fatal("far ahead")
+	}
+	for i := range maxPending + 5 {
+		d.add(uint32(10+2*i), []byte{1}) //nolint:gosec // small
+	}
+	if len(d.pending) != maxPending {
+		t.Fatal(len(d.pending))
+	}
+	// A stream never grows beyond what is kept.
+	big := &dir{}
+	big.add(0, make([]byte, hello.MaxFlight-10))
+	if !big.add(uint32(hello.MaxFlight-10), make([]byte, 100)) || len(big.data) != hello.MaxFlight || big.add(uint32(hello.MaxFlight), []byte{1}) {
+		t.Fatal(len(big.data))
+	}
+	big.parse()
+	if !big.done || big.data != nil {
+		t.Fatal("not done")
+	}
+}
