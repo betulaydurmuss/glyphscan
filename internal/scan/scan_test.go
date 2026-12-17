@@ -626,3 +626,23 @@ func TestLearn(t *testing.T) {
 		t.Fatal(err, b.String())
 	}
 }
+
+func TestHelpers(t *testing.T) {
+	if family(&hello.ClientHello{Version: hello.VersionTLS12, Versions: []uint16{hello.VersionTLS13}, ALPN: []string{"h2"}}) != "TLS 1.3 client with HTTP/2" ||
+		family(&hello.ClientHello{Version: hello.VersionTLS12, Versions: []uint16{hello.VersionTLS13}}) != "TLS 1.3 library" ||
+		family(&hello.ClientHello{Version: hello.VersionTLS12}) != "TLS 1.2 library" {
+		t.Fatal("family")
+	}
+	if Rank("other") != 0 || Rank(Info) != 1 || CheckFor("nope").Code != "" || len(Checks) != 23 {
+		t.Fatal("catalog")
+	}
+	if list([]string{"a", "b", "c"}, 2) != "a, b and 1 more" || plural(1, "day") != "1 day" {
+		t.Fatal("list")
+	}
+	if name("", []string{"Org"}) != "Org" || name("", nil) != "(no name)" {
+		t.Fatal("name")
+	}
+	if versionName(0x0a0a) != "GREASE" {
+		t.Fatal("version")
+	}
+}
