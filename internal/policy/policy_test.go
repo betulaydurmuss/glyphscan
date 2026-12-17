@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"bytes"
 	"errors"
 	"net/netip"
 	"reflect"
@@ -115,5 +116,34 @@ func TestLoadErrors(t *testing.T) {
 	}
 	if _, err := Load(failReader{}, "x"); err == nil || !strings.Contains(err.Error(), "disk on fire") {
 		t.Fatal(err)
+	}
+}
+
+func TestFormatRoundTrip(t *testing.T) {
+	p, err := Load(strings.NewReader(example), "site.policy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := Format(&b, p, "Learned from a capture.\n\nCheck it."); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(b.String(), "# Learned from a capture.\n# Check it.\n\nnetwork 192.0.2.0/24") || !strings.Contains(b.String(), "expiry-warning 14d") {
+		t.Fatal(b.String())
+	}
+	again, err := Load(&b, "site.policy")
+	if err != nil || !reflect.DeepEqual(again, p) {
+		t.Fatalf("%+v %v", again, err)
+	}
+	// A bare policy writes nothing but the comment; odd durations survive.
+	b.Reset()
+	if err := Format(&b, &Policy{ExpiryWarning: 36 * time.Hour, MinVersion: 0x0300}, ""); err != nil || b.String() != "\nexpiry-warning 36h0m0s\n" {
+		t.Fatalf("%q %v", b.String(), err)
+	}
+	if VersionText(0x0304) != "1.3" || VersionText(0x0300) != "" {
+		t.Fatal(VersionText(0x0304))
+	}
+	if !Fingerprint(browser) || !Fingerprint(oldJA3) || Fingerprint("t13d1516h2_8daaf6152771") {
+		t.Fatal("Fingerprint")
 	}
 }

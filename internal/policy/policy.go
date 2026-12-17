@@ -270,3 +270,61 @@ func VersionText(v uint16) string {
 	}
 	return "1." + strconv.Itoa(int(v-0x0301))
 }
+
+// Format writes a policy in the form Load reads, with a comment on top.
+func Format(w io.Writer, p *Policy, comment string) error {
+	var b strings.Builder
+	for _, l := range strings.Split(strings.TrimSpace(comment), "\n") {
+		if l != "" {
+			fmt.Fprintf(&b, "# %s\n", l)
+		}
+	}
+	block := func(lines ...string) {
+		var kept []string
+		for _, l := range lines {
+			if l != "" {
+				kept = append(kept, l)
+			}
+		}
+		if len(kept) > 0 {
+			b.WriteString("\n" + strings.Join(kept, "\n") + "\n")
+		}
+	}
+	var nets []string
+	for _, pr := range p.Networks {
+		nets = append(nets, pr.String())
+	}
+	if len(nets) > 0 {
+		block("network " + strings.Join(nets, " "))
+	}
+	known := func(word string, ks []Known) []string {
+		var out []string
+		for _, k := range ks {
+			out = append(out, word+" "+k.Fingerprint+" "+k.Label)
+		}
+		return out
+	}
+	block(known("client", p.Clients)...)
+	block(known("deny", p.Denied)...)
+	var ports []string
+	for _, n := range p.TLSPorts {
+		ports = append(ports, strconv.Itoa(int(n)))
+	}
+	ver, portLine, expiry := "", "", ""
+	if s := VersionText(p.MinVersion); s != "" {
+		ver = "min-version " + s
+	}
+	if len(ports) > 0 {
+		portLine = "tls-ports " + strings.Join(ports, " ")
+	}
+	if p.ExpiryWarning > 0 {
+		if p.ExpiryWarning%(24*time.Hour) == 0 {
+			expiry = fmt.Sprintf("expiry-warning %dd", p.ExpiryWarning/(24*time.Hour))
+		} else {
+			expiry = "expiry-warning " + p.ExpiryWarning.String()
+		}
+	}
+	block(ver, portLine, expiry)
+	_, err := io.WriteString(w, b.String())
+	return err
+}
