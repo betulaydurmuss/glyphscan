@@ -197,3 +197,19 @@ func TestNotTLSAndMalformed(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestNames(t *testing.T) {
+	for v, want := range map[uint16]string{VersionSSL30: "SSL 3.0", VersionTLS10: "TLS 1.0", VersionTLS11: "TLS 1.1", VersionTLS12: "TLS 1.2", VersionTLS13: "TLS 1.3", 2: "SSL 2.0", 0x7f1c: "0x7f1c"} {
+		if got := VersionName(v); got != want {
+			t.Errorf("%x: %s", v, got)
+		}
+	}
+	for v, want := range map[uint16]bool{0x0a0a: true, 0xfafa: true, 0x1a2a: false, 0x1301: false, 0x0a1a: false} {
+		if IsGREASE(v) != want {
+			t.Errorf("%04x", v)
+		}
+	}
+	if shareSize(0x0018) != 97 || shareSize(0x0017) != 65 || shareSize(0x0100) != 32 {
+		t.Fatal("share sizes")
+	}
+}

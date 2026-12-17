@@ -523,3 +523,76 @@ func parseCertificates(b []byte) ([][]byte, error) {
 	}
 	return certs, nil
 }
+
+var alertNames = map[uint8]string{
+	0: "close_notify", 10: "unexpected_message", 20: "bad_record_mac", 22: "record_overflow",
+	40: "handshake_failure", 42: "bad_certificate", 43: "unsupported_certificate", 44: "certificate_revoked",
+	45: "certificate_expired", 46: "certificate_unknown", 47: "illegal_parameter", 48: "unknown_ca",
+	49: "access_denied", 50: "decode_error", 51: "decrypt_error", 70: "protocol_version",
+	71: "insufficient_security", 80: "internal_error", 86: "inappropriate_fallback", 90: "user_canceled",
+	109: "missing_extension", 110: "unsupported_extension", 112: "unrecognized_name",
+	116: "certificate_required", 120: "no_application_protocol",
+}
+
+// Name gives the alert's description as RFC 8446 names it.
+func (a Alert) Name() string {
+	if n, ok := alertNames[a.Description]; ok {
+		return n
+	}
+	return fmt.Sprintf("alert %d", a.Description)
+}
+
+var extNames = map[uint16]string{
+	ExtServerName: "server_name", 0x0001: "max_fragment_length", ExtStatusRequest: "status_request",
+	ExtSupportedGroups: "supported_groups", ExtPointFormats: "ec_point_formats", ExtSignatureAlgorithms: "signature_algorithms",
+	0x000e: "use_srtp", ExtHeartbeat: "heartbeat", ExtALPN: "application_layer_protocol_negotiation",
+	ExtSCT: "signed_certificate_timestamp", ExtPadding: "padding", 0x0016: "encrypt_then_mac",
+	ExtExtendedMaster: "extended_master_secret", 0x001b: "compress_certificate", 0x001c: "record_size_limit",
+	0x0022: "delegated_credentials", ExtSessionTicket: "session_ticket", ExtPreSharedKey: "pre_shared_key",
+	ExtEarlyData: "early_data", ExtSupportedVersions: "supported_versions", 0x002c: "cookie",
+	ExtPSKModes: "psk_key_exchange_modes", 0x0031: "post_handshake_auth", 0x0032: "signature_algorithms_cert",
+	ExtKeyShare: "key_share", 0x3374: "next_protocol_negotiation", 0x4469: "application_settings",
+	0x44cd: "application_settings", ExtECH: "encrypted_client_hello", ExtRenegotiationInfo: "renegotiation_info",
+}
+
+// ExtensionName names an extension type.
+func ExtensionName(t uint16) string {
+	if IsGREASE(t) {
+		return "GREASE"
+	}
+	if n, ok := extNames[t]; ok {
+		return n
+	}
+	return fmt.Sprintf("0x%04x", t)
+}
+
+var groupNames = map[uint16]string{
+	0x0017: "secp256r1", 0x0018: "secp384r1", 0x0019: "secp521r1", 0x001d: "x25519", 0x001e: "x448",
+	0x0100: "ffdhe2048", 0x0101: "ffdhe3072", 0x11ec: "X25519MLKEM768", 0x6399: "X25519Kyber768Draft00",
+}
+
+// GroupName names a key exchange group.
+func GroupName(g uint16) string {
+	if IsGREASE(g) {
+		return "GREASE"
+	}
+	if n, ok := groupNames[g]; ok {
+		return n
+	}
+	return fmt.Sprintf("0x%04x", g)
+}
+
+var sigNames = map[uint16]string{
+	0x0201: "rsa_pkcs1_sha1", 0x0203: "ecdsa_sha1", 0x0401: "rsa_pkcs1_sha256", 0x0403: "ecdsa_secp256r1_sha256",
+	0x0501: "rsa_pkcs1_sha384", 0x0503: "ecdsa_secp384r1_sha384", 0x0601: "rsa_pkcs1_sha512", 0x0603: "ecdsa_secp521r1_sha512",
+	0x0804: "rsa_pss_rsae_sha256", 0x0805: "rsa_pss_rsae_sha384", 0x0806: "rsa_pss_rsae_sha512", 0x0807: "ed25519",
+	0x0808: "ed448", 0x0809: "rsa_pss_pss_sha256",
+}
+
+// SignatureName names a signature scheme.
+func SignatureName(s uint16) string {
+	if n, ok := sigNames[s]; ok {
+		return n
+	}
+	return fmt.Sprintf("0x%04x", s)
+}
