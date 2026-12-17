@@ -126,6 +126,41 @@ func TestPicture(t *testing.T) {
 	}
 }
 
+func TestWithoutPolicy(t *testing.T) {
+	s := run(t, false)
+	got := found(s)
+	for _, code := range []string{"denied-fingerprint", "unknown-client"} {
+		if len(got[code]) != 0 {
+			t.Errorf("%s without a policy: %v", code, got[code])
+		}
+	}
+	// TLS 1.2 is the oldest version allowed by default, and port 4444 is
+	// not a TLS port.
+	for _, code := range []string{"old-version-chosen", "odd-port", "beaconing", "interception", "rare-fingerprint"} {
+		if len(got[code]) == 0 {
+			t.Errorf("%s not found without a policy", code)
+		}
+	}
+	d := s.Learn()
+	if len(d.Policy.Networks) != 1 || d.Policy.Networks[0].String() != "192.0.2.0/24" || d.Policy.MinVersion != 0 {
+		t.Fatalf("%+v", d.Policy)
+	}
+	labels := map[string]bool{}
+	for _, k := range d.Policy.Clients {
+		labels[k.Fingerprint] = true
+	}
+	if !labels[ja4(browserB("x"))] || !labels[ja4(mailClient("x"))] || labels[ja4(loader())] || labels[ja4(legacy(false))] {
+		t.Fatalf("%+v", d.Policy.Clients)
+	}
+	var b strings.Builder
+	if err := policy.Format(&b, d.Policy, "draft"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := policy.Load(strings.NewReader(b.String()), "draft"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPolicyNamesTheDemo(t *testing.T) {
 	p, err := policy.Load(strings.NewReader(Policy), "demo.policy")
 	if err != nil {
