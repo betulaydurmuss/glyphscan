@@ -1044,6 +1044,34 @@ func (s *Scanner) derive() []Finding {
 		})
 	}
 
+	// Server names answered by more than one issuer.
+	norder, byName := group(s.sess, serverName)
+	for _, n := range norder {
+		if n == "" {
+			continue
+		}
+		g := byName[n]
+		issuers := distinct(g, func(x *session) string {
+			if len(x.certs) == 0 {
+				return ""
+			}
+			return certOf(x.certs[0]).Issuer
+		})
+		if len(issuers) < 2 {
+			continue
+		}
+		var odd []*session
+		for _, x := range g {
+			if len(x.certs) > 0 && certOf(x.certs[0]).Issuer != issuers[0] {
+				odd = append(odd, x)
+			}
+		}
+		first, last := span(odd)
+		add(s.finding("interception", KindNet, n, n,
+			fmt.Sprintf("answered with certificates from %s; %s from %s", list(issuers, 3), plural(len(odd), "session"), list(distinct(odd, clientAddr), 3)),
+			distinct(odd, clientAddr), len(odd), first, last))
+	}
+
 	// Clients.
 	corder, byClient := group(s.sess, clientAddr)
 	for _, k := range corder {
