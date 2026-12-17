@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,9 +20,13 @@ import (
 func init() {
 	register(command{"audit", "check the TLS in captures, against a policy if given", auditCmd})
 	register(command{"sessions", "list the TLS sessions with version, cipher and JA4", sessionsCmd})
+	register(command{"session", "show one session: both hellos, fingerprints and certificates", sessionCmd})
 	register(command{"fingerprints", "list the client fingerprints and the software behind them", fingerprintsCmd})
+	register(command{"fingerprint", "show one JA4: its hello, the hosts that sent it and where", fingerprintCmd})
 	register(command{"clients", "list the client hosts and the software they ran", clientsCmd})
+	register(command{"client", "show one client: its software, destinations and findings", clientCmd})
 	register(command{"servers", "list the servers with what they agreed to and their certificates", serversCmd})
+	register(command{"server", "show one server: its certificates, clients and findings", serverCmd})
 }
 
 // loadPolicy reads the policy file named, or returns nil for none.
@@ -184,6 +190,68 @@ var (
 	})
 	clientsCmd = listCmd("clients", func(w io.Writer, v capture.View, f string) error { return report.Clients(w, v.Clients, f) })
 	serversCmd = listCmd("servers", func(w io.Writer, v capture.View, f string) error { return report.Servers(w, v.Servers, f) })
+)
+
+// detailCmd is a command that shows one thing of a capture, named by a
+// flag.
+func detailCmd(name, flagName, flagHelp string, show func(c *capture.Capture, key string, w io.Writer, format string) error) func([]string, io.Writer, io.Writer) error {
+	return func(args []string, stdout, stderr io.Writer) error {
+		fs := newFlags(name, stderr, "-"+flagName+" "+flagName+" capture.pcap[ng]...")
+		cf := addCaptureFlags(fs)
+		key := fs.String(flagName, "", flagHelp)
+		format := fs.String("format", "table", "output: table, json or markdown")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 || *key == "" {
+			fs.Usage()
+			return errUsage
+		}
+		c, _, err := cf.open(fs.Args(), stderr)
+		if err != nil {
+			return err
+		}
+		return show(c, *key, stdout, *format)
+	}
+}
+
+var (
+	sessionCmd = detailCmd("session", "id", "session, as sessions lists it (s1, s2...)", func(c *capture.Capture, id string, w io.Writer, f string) error {
+		d, ok := c.Session(id)
+		if !ok {
+			return errors.New("no session with that name; run sessions to list them")
+		}
+		return report.SessionDetail(w, d, f)
+	})
+	fingerprintCmd = detailCmd("fingerprint", "ja4", "JA4 of the client, as fingerprints lists it", func(c *capture.Capture, ja4 string, w io.Writer, f string) error {
+		d, ok := c.Fingerprint(ja4)
+		if !ok {
+			return errors.New("no client sent that JA4; run fingerprints to list them")
+		}
+		return report.FingerprintDetail(w, d, f)
+	})
+	clientCmd = detailCmd("client", "addr", "address of the client", func(c *capture.Capture, addr string, w io.Writer, f string) error {
+		a, err := netip.ParseAddr(addr)
+		if err != nil {
+			return fmt.Errorf("-addr: %w", err)
+		}
+		d, ok := c.Client(a.Unmap())
+		if !ok {
+			return errors.New("no TLS from that address; run clients to list them")
+		}
+		return report.ClientDetail(w, d, f)
+	})
+	serverCmd = detailCmd("server", "addr", "address and port of the server, such as 203.0.113.10:443", func(c *capture.Capture, addr string, w io.Writer, f string) error {
+		a, err := netip.ParseAddrPort(addr)
+		if err != nil {
+			return fmt.Errorf("-addr: %w", err)
+		}
+		d, ok := c.Server(netip.AddrPortFrom(a.Addr().Unmap(), a.Port()))
+		if !ok {
+			return errors.New("no TLS to that address and port; run servers to list them")
+		}
+		return report.ServerDetail(w, d, f)
+	})
 )
 
 // count writes n with its noun, plural when n is not one.
