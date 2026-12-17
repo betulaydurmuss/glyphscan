@@ -1,6 +1,7 @@
 package hello
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -72,5 +73,56 @@ func TestOldClient(t *testing.T) {
 	c.Extensions = []uint16{ExtServerName, ExtHeartbeat}
 	if f, err = Parse(Records(TypeHandshake, VersionTLS10, c.Marshal())); err != nil || f.ClientHello.ServerName != "" || !f.ClientHello.Has(ExtHeartbeat) {
 		t.Fatalf("%+v %v", f.ClientHello, err)
+	}
+}
+
+func TestServerFlights(t *testing.T) {
+	// TLS 1.2: ServerHello, Certificate, ServerHelloDone in one record.
+	s12 := &ServerHello{Version: VersionTLS12, Cipher: 0xc02f, Extensions: []uint16{ExtRenegotiationInfo, ExtPointFormats, ExtALPN, ExtExtendedMaster}, ALPN: "h2"}
+	certs := [][]byte{[]byte("leaf certificate"), []byte("issuer")}
+	flight := append(append(s12.Marshal(), CertificateMessage(certs...)...), ServerHelloDone()...)
+	f, err := Parse(Records(TypeHandshake, VersionTLS12, flight))
+	if err != nil || !f.Done || !reflect.DeepEqual(*f.ServerHello, *s12) || !reflect.DeepEqual(f.Certificates, certs) {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if f.ServerHello.Negotiated() != VersionTLS12 || !f.ServerHello.Has(ExtALPN) {
+		t.Fatal(f.ServerHello.Negotiated())
+	}
+
+	// TLS 1.3: a HelloRetryRequest, then the real ServerHello, then
+	// encrypted records nobody can read.
+	hrr := &ServerHello{Version: VersionTLS12, Cipher: 0x1301, Extensions: []uint16{ExtSupportedVersions, ExtKeyShare}, Selected: VersionTLS13, Retry: true}
+	s13 := &ServerHello{Version: VersionTLS12, Cipher: 0x1302, Extensions: []uint16{ExtSupportedVersions, ExtKeyShare}, Selected: VersionTLS13}
+	stream := append(Records(TypeHandshake, VersionTLS12, hrr.Marshal()), Records(TypeChangeCipherSpec, VersionTLS12, []byte{1})...)
+	stream = append(stream, Records(TypeHandshake, VersionTLS12, s13.Marshal())...)
+	stream = append(stream, Records(TypeApplicationData, VersionTLS12, make([]byte, 40))...)
+	if f, err = Parse(stream); err != nil || f.ServerHello.Retry || f.ServerHello.Cipher != 0x1302 || f.ServerHello.Negotiated() != VersionTLS13 || !f.Done || !f.Encrypted {
+		t.Fatalf("%+v %v", f, err)
+	}
+
+	// After a ChangeCipherSpec, handshake records are encrypted.
+	stream = append(Records(TypeHandshake, VersionTLS12, s12.Marshal()), Records(TypeChangeCipherSpec, VersionTLS12, []byte{1})...)
+	stream = append(stream, Records(TypeHandshake, VersionTLS12, make([]byte, 40))...)
+	if f, err = Parse(stream); err != nil || !f.Done || !f.Encrypted {
+		t.Fatalf("%+v %v", f, err)
+	}
+}
+
+func TestAlerts(t *testing.T) {
+	f, err := Parse(AlertRecord(VersionTLS12, Alert{2, 40}))
+	if err != nil || f.Alert == nil || !f.Alert.Fatal() || !f.Done {
+		t.Fatalf("%+v %v", f, err)
+	}
+	warn := append(AlertRecord(VersionTLS12, Alert{1, 112}), Records(TypeHandshake, VersionTLS12, browser().Marshal())...)
+	if f, err = Parse(warn); err != nil || f.Alert.Fatal() || f.ClientHello == nil {
+		t.Fatalf("%+v %v", f, err)
+	}
+	// An alert after the switch to encryption cannot be read.
+	enc := append(Records(TypeChangeCipherSpec, VersionTLS12, []byte{1}), Records(TypeAlert, VersionTLS12, make([]byte, 26))...)
+	if f, err = Parse(enc); err != nil || f.Alert != nil || !f.Done {
+		t.Fatalf("%+v %v", f, err)
+	}
+	if _, err = Parse(Records(TypeAlert, VersionTLS12, []byte{2})); !errors.Is(err, ErrMalformed) {
+		t.Fatal(err)
 	}
 }
