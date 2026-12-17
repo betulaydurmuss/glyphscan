@@ -390,6 +390,36 @@ func TestPolicyFindings(t *testing.T) {
 	}
 }
 
+func TestRareAndChurn(t *testing.T) {
+	l := newLab(t, Options{})
+	for i := 21; i <= 25; i++ {
+		l.conn("192.0.2."+itoa(i), "203.0.113.10:443", up(modern("intranet.example.org")), tls13(0x1301), packet.FIN)
+	}
+	l.conn("192.0.2.25", "203.0.113.50:443", up(tool()), tls12(hello.VersionTLS12, 0xc02f), packet.FIN)
+	// One host trying many different hellos.
+	for i := range 5 {
+		c := tool()
+		c.Ciphers = append(c.Ciphers, uint16(0x1301+i)) //nolint:gosec // small
+		l.conn("192.0.2.40", "203.0.113.60:443", up(c), nil, packet.RST)
+	}
+	fs := l.s.Findings()
+	got := codes(fs)
+	// The churning host's fingerprints are each seen on it alone.
+	if len(got["rare-fingerprint"]) != 6 || !slices.Equal(got["fingerprint-churn"], []string{"192.0.2.40"}) {
+		t.Fatal(got)
+	}
+	if f := find(t, fs, "fingerprint-churn"); f.Detail != "sent 5 different JA4 fingerprints in 5 sessions" || len(f.Hosts) != 5 {
+		t.Fatal(f)
+	}
+	f := find(t, fs, "handshake-failed")
+	if f.Subject != "192.0.2.40" || f.Detail != "5 handshakes of 5 sessions did not complete: reset" {
+		t.Fatal(f)
+	}
+	if cd, ok := l.s.Client(netip.MustParseAddr("192.0.2.40")); !ok || cd.Failed != 5 || cd.Worst != Warn || len(cd.Findings) < 2 {
+		t.Fatalf("%+v", cd)
+	}
+}
+
 func itoa(i int) string { return strconv.Itoa(i) }
 
 func TestHandshakeOutcomes(t *testing.T) {
