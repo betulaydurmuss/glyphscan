@@ -278,6 +278,25 @@ func size(n int) string {
 	return fmt.Sprintf("%d B", n)
 }
 
+var sessionHead = []string{"Session", "Client", "Server", "Name", "State", "Version", "Cipher", "JA4", "Worst"}
+
+func sessionRows(ss []scan.Session) [][]string {
+	out := make([][]string, 0, len(ss))
+	for _, s := range ss {
+		state := s.State
+		if s.Alert != "" {
+			state += " (" + s.Alert + ")"
+		}
+		out = append(out, []string{s.ID, s.Client, s.Server, orDash(s.ServerName), state, orDash(s.Version), orDash(s.Cipher), s.JA4, orDash(s.Worst)})
+	}
+	return out
+}
+
+// Sessions writes one line per TLS session.
+func Sessions(w io.Writer, ss []scan.Session, format string) error {
+	return rows(w, format, ss, sessionHead, sessionRows(ss))
+}
+
 var fingerprintHead = []string{"JA4", "Software", "Version", "Hosts", "Sessions", "JA3 values", "Names", "Worst"}
 
 func fingerprintRows(fs []scan.Fingerprint) [][]string {
@@ -294,6 +313,31 @@ func fingerprintRows(fs []scan.Fingerprint) [][]string {
 			orDash(list(f.Names, 2)), orDash(f.Worst)})
 	}
 	return out
+}
+
+// Fingerprints writes one line per client fingerprint.
+func Fingerprints(w io.Writer, fs []scan.Fingerprint, format string) error {
+	return rows(w, format, fs, fingerprintHead, fingerprintRows(fs))
+}
+
+var clientHead = []string{"Client", "Software", "Fingerprints", "Sessions", "Failed", "Servers", "Names", "Worst"}
+
+func clientRows(cs []scan.Client) [][]string {
+	out := make([][]string, 0, len(cs))
+	for _, c := range cs {
+		addr := c.Addr
+		if !c.Local {
+			addr += " (outside)"
+		}
+		out = append(out, []string{addr, c.Label, fmt.Sprint(len(c.Fingerprints)), fmt.Sprint(c.Sessions), fmt.Sprint(c.Failed),
+			fmt.Sprint(c.Servers), orDash(list(c.Names, 2)), orDash(c.Worst)})
+	}
+	return out
+}
+
+// Clients writes one line per client host.
+func Clients(w io.Writer, cs []scan.Client, format string) error {
+	return rows(w, format, cs, clientHead, clientRows(cs))
 }
 
 var serverHead = []string{"Server", "Names", "Versions", "Ciphers", "Certificate", "Sessions", "Clients", "Worst"}
@@ -320,6 +364,11 @@ func serverRows(ss []scan.Server) [][]string {
 			certLine(s.Certificate), fmt.Sprint(s.Sessions), fmt.Sprint(s.Clients), orDash(s.Worst)})
 	}
 	return out
+}
+
+// Servers writes one line per server.
+func Servers(w io.Writer, ss []scan.Server, format string) error {
+	return rows(w, format, ss, serverHead, serverRows(ss))
 }
 
 func sortedKeys(m map[string]int) []string {
