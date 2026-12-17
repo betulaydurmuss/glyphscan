@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"strings"
 	"testing"
 
@@ -194,5 +195,81 @@ func TestListings(t *testing.T) {
 	var b bytes.Buffer
 	if err := Checks(&b, Markdown); err != nil || !strings.Contains(b.String(), "## denied-fingerprint (bad, needs a policy)") {
 		t.Fatal(err, b.String())
+	}
+}
+
+func TestDetailPages(t *testing.T) {
+	view(t)
+	s, ok := demoCap.Session("s1")
+	if !ok {
+		t.Fatal("no session")
+	}
+	var b bytes.Buffer
+	if err := SessionDetail(&b, s, Table); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, b.String(), "session s1", "192.0.2.24:52282 (office browser)", "offered      TLS 1.3, ALPN h2 http/1.1",
+		"JA4S         t1204h2_c02f_f3eda57a875c", "CIPHER SUITES", "0x7a7a  GREASE", "KEY SHARES", "SERVER HELLO",
+		"cipher      TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256\n", "CERTIFICATES", "Example Trust CA", "FINDINGS\nNone.")
+	b.Reset()
+	if err := SessionDetail(&b, s, Markdown); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, b.String(), "# Session s1", "## Cipher suites", "| 0x1301 | TLS\\_AES\\_128\\_GCM\\_SHA256 | - |")
+	var refused scan.SessionDetail
+	for _, x := range demoView.Sessions {
+		if x.State == "refused by server" {
+			refused, _ = demoCap.Session(x.ID)
+			break
+		}
+	}
+	b.Reset()
+	if err := SessionDetail(&b, refused, Table); err != nil || strings.Contains(b.String(), "SERVER HELLO") || !strings.Contains(b.String(), "refused by server (") {
+		t.Fatal(err, b.String())
+	}
+
+	f, _ := demoCap.Fingerprint(loaderJA4)
+	b.Reset()
+	if err := FingerprintDetail(&b, f, Table); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, b.String(), "fingerprint "+loaderJA4, "denied by the policy", "13 sessions from 1 host", "HOSTS", "192.0.2.27", "bad   denied-fingerprint")
+	b.Reset()
+	if err := FingerprintDetail(&b, f, Markdown); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, b.String(), "# Fingerprint "+strings.ReplaceAll(loaderJA4, "_", "\\_"), "## Hosts", "- **bad**")
+
+	c, _ := demoCap.Client(netip.MustParseAddr("192.0.2.27"))
+	b.Reset()
+	if err := ClientDetail(&b, c, Table); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, b.String(), "client 192.0.2.27", "inside the network", "27, 0 failed, to 5 servers", "SOFTWARE", "DESTINATIONS", "beaconing")
+
+	srv, _ := demoCap.Server(netip.MustParseAddrPort("192.0.2.40:443"))
+	b.Reset()
+	if err := ServerDetail(&b, srv, Table); err != nil {
+		t.Fatal(err)
+	}
+	contains(t, b.String(), "server 192.0.2.40:443", "inside the network", "TLS_RSA_WITH_3DES_EDE_CBC_SHA", "CERTIFICATES", "printer.example.org", "expired-certificate")
+	out, _ := demoCap.Server(netip.MustParseAddrPort("203.0.113.10:443"))
+	b.Reset()
+	if err := ServerDetail(&b, out, Markdown); err != nil || !strings.Contains(b.String(), "outside the network") || strings.Contains(b.String(), "## Certificates") {
+		t.Fatal(err, b.String())
+	}
+	for _, fn := range []func() error{
+		func() error { return SessionDetail(&b, s, JSON) },
+		func() error { return FingerprintDetail(&b, f, JSON) },
+		func() error { return ClientDetail(&b, c, JSON) },
+		func() error { return ServerDetail(&b, srv, JSON) },
+	} {
+		b.Reset()
+		if err := fn(); err != nil || !json.Valid(b.Bytes()) {
+			t.Fatal(err)
+		}
+	}
+	if SessionDetail(&b, s, "xml") == nil || FingerprintDetail(&b, f, "xml") == nil || ClientDetail(&b, c, "xml") == nil || ServerDetail(&b, srv, "xml") == nil {
+		t.Fatal("bad format accepted")
 	}
 }
