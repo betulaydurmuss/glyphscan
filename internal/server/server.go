@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"path"
 	"strings"
 	"time"
@@ -72,6 +73,10 @@ func New(opt Options) *Server {
 		writeJSON(w, http.StatusOK, s.opt.Set.Infos())
 	}))
 	s.mux.Handle("GET /api/captures/{id}", s.guard(s.view))
+	s.mux.Handle("GET /api/captures/{id}/sessions/{session}", s.guard(s.session))
+	s.mux.Handle("GET /api/captures/{id}/fingerprints/{ja4}", s.guard(s.fingerprint))
+	s.mux.Handle("GET /api/captures/{id}/clients/{addr}", s.guard(s.client))
+	s.mux.Handle("GET /api/captures/{id}/servers/{addrport}", s.guard(s.server))
 	s.mux.Handle("GET /api/captures/{id}/learn", s.guard(s.learn))
 	s.mux.Handle("GET /api/captures/{id}/report", s.guard(s.report))
 	s.mux.Handle("GET /api/policy", s.guard(s.policy))
@@ -126,6 +131,76 @@ func (s *Server) view(w http.ResponseWriter, r *http.Request) {
 	if c := s.capture(w, r); c != nil {
 		writeJSON(w, http.StatusOK, c.View())
 	}
+}
+
+func addrParam(w http.ResponseWriter, r *http.Request) (netip.Addr, bool) {
+	a, err := netip.ParseAddr(r.PathValue("addr"))
+	if err != nil || a.Zone() != "" {
+		writeError(w, http.StatusBadRequest, "not an IP address")
+		return netip.Addr{}, false
+	}
+	return a.Unmap(), true
+}
+
+func (s *Server) client(w http.ResponseWriter, r *http.Request) {
+	c := s.capture(w, r)
+	if c == nil {
+		return
+	}
+	a, ok := addrParam(w, r)
+	if !ok {
+		return
+	}
+	d, ok := c.Client(a)
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such client in this capture")
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) server(w http.ResponseWriter, r *http.Request) {
+	c := s.capture(w, r)
+	if c == nil {
+		return
+	}
+	a, err := netip.ParseAddrPort(r.PathValue("addrport"))
+	if err != nil || a.Addr().Zone() != "" {
+		writeError(w, http.StatusBadRequest, "not an address and port")
+		return
+	}
+	d, ok := c.Server(netip.AddrPortFrom(a.Addr().Unmap(), a.Port()))
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such server in this capture")
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) session(w http.ResponseWriter, r *http.Request) {
+	c := s.capture(w, r)
+	if c == nil {
+		return
+	}
+	d, ok := c.Session(r.PathValue("session"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such session in this capture")
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) fingerprint(w http.ResponseWriter, r *http.Request) {
+	c := s.capture(w, r)
+	if c == nil {
+		return
+	}
+	d, ok := c.Fingerprint(r.PathValue("ja4"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "no such fingerprint in this capture")
+		return
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 // Draft is a policy learned from a capture.
