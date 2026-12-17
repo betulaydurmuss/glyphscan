@@ -63,3 +63,30 @@ func TestShuffledExtensions(t *testing.T) {
 		t.Fatal(len(ja3))
 	}
 }
+
+func TestJA4Parts(t *testing.T) {
+	// An old client: no SNI, no ALPN, no extensions at all.
+	old := &hello.ClientHello{Version: hello.VersionTLS10, Ciphers: []uint16{0x0005, 0x000a}}
+	f := Of(old)
+	if f.JA4 != "t10i020000_"+hash12("0005,000a")+"_000000000000" || f.JA3Raw != "769,5-10,,," {
+		t.Fatal(f.JA4, f.JA3Raw)
+	}
+	// Extensions but no signature algorithms: no underscore in part c.
+	c := &hello.ClientHello{Version: hello.VersionTLS12, Ciphers: []uint16{0xc02f}, Extensions: []uint16{0x000a, 0x0000}, ALPN: []string{"\x01x"}}
+	if f := Of(c); f.JA4 != "t12d010208_"+hash12("c02f")+"_"+hash12("000a") {
+		t.Fatal(f.JA4)
+	}
+	// Only SNI and ALPN: part c hashes nothing.
+	c = &hello.ClientHello{Version: hello.VersionSSL30, Ciphers: []uint16{0x2f}, Extensions: []uint16{0, 0x10}, SigAlgs: []uint16{0x0401}, ALPN: []string{"h"}}
+	if f := Of(c); f.JA4 != "ts3d0102hh_"+hash12("002f")+"_000000000000" {
+		t.Fatal(f.JA4)
+	}
+	for v, want := range map[uint16]string{hello.VersionTLS11: "11", 2: "s2", 0x7f00: "00"} {
+		if Version(v) != want {
+			t.Error(v)
+		}
+	}
+	if alpn("x\x00") != "70" || count(130) != "99" {
+		t.Fatal(alpn("x\x00"), count(130))
+	}
+}
