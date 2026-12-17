@@ -305,6 +305,38 @@ func TestServerFindings(t *testing.T) {
 	}
 }
 
+func TestClientFindings(t *testing.T) {
+	l := newLab(t, Options{})
+	old := &hello.ClientHello{Version: hello.VersionTLS10, Ciphers: []uint16{0x0005, 0x000a, 0x002f, 0x5600},
+		Extensions: []uint16{hello.ExtHeartbeat}}
+	l.conn("192.0.2.30", "198.51.100.20:443", up(old), tls12(hello.VersionTLS10, 0x002f), packet.FIN)
+	ip := modern("198.51.100.21")
+	l.conn("192.0.2.31", "198.51.100.21:443", up(ip), tls13(0x1301), packet.FIN)
+	ech := modern("public.example.com")
+	ech.Extensions = append(ech.Extensions, hello.ExtECH)
+	l.conn("192.0.2.32", "198.51.100.22:443", up(ech), tls13(0x1301), packet.FIN)
+	fs := l.s.Findings()
+	got := codes(fs)
+	for _, code := range []string{"old-client", "weak-ciphers-offered", "heartbeat-offered", "tls-fallback", "no-sni", "sni-ip-literal", "ech-in-use", "old-version-chosen"} {
+		if len(got[code]) != 1 {
+			t.Errorf("%s: %v", code, got[code])
+		}
+	}
+	if f := find(t, fs, "weak-ciphers-offered"); f.Detail != "offers TLS_RSA_WITH_RC4_128_SHA (RC4, broken), TLS_RSA_WITH_3DES_EDE_CBC_SHA (3DES, open to Sweet32)" {
+		t.Fatal(f.Detail)
+	}
+	if f := find(t, fs, "no-sni"); f.Subject != "192.0.2.30" || f.Detail != "connected to 198.51.100.20:443 without a server name in 1 session" || f.Label != "legacy client 192.0.2.30" {
+		t.Fatal(f)
+	}
+	if f := find(t, fs, "old-client"); f.Detail != "offers TLS 1.0 at best" {
+		t.Fatal(f.Detail)
+	}
+	fps := l.s.Fingerprints()
+	if fps[0].Family != "legacy client" || len(fps[0].Weak) != 2 || fps[0].Worst != Warn {
+		t.Fatalf("%+v", fps[0])
+	}
+}
+
 func itoa(i int) string { return strconv.Itoa(i) }
 
 func TestHandshakeOutcomes(t *testing.T) {
