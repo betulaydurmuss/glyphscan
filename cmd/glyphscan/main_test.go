@@ -216,6 +216,15 @@ func TestLearnAndPolicy(t *testing.T) {
 	}
 }
 
+func TestChecks(t *testing.T) {
+	if code, out, _ := call("checks"); code != 0 || !strings.Contains(out, "interception") {
+		t.Fatal(out)
+	}
+	if code, _, _ := call("checks", "-format", "csv"); code != 1 {
+		t.Fatal("bad format")
+	}
+}
+
 func TestDemo(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "d.pcap")
 	code, stdout, _ := call("demo", "-o", out)
